@@ -526,7 +526,7 @@
       <li><b>多人連線與 AI 補位：</b>輸入相同房間代號按「🔗 連線進店」即可與同裝置多分頁或線上夥伴一起開店！若只有一人玩、或少於三人時，<b>沒人選的職位會由 AI 同事自動接手</b>。</li>
       <li><b>💁 收銀員：</b>依客人對話點單（注意單點/套餐、飲料冰塊，以及客人是否有要求<b>📱 刷載具</b>或<b>🅿️ 停車折抵</b>），並限時接取外送(🛵)與官網(🌐)訂單。</li>
       <li><b>🍔 組堡下肉：</b>負責火烤爐（大肉/小肉/安格斯）與依票單疊漢堡；雞排/魚排/培根/德腸由炸區供應。</li>
-      <li><b>🍟 炸區：</b>負責油炸鍋（供應組堡區所需的雞排/魚排/培根/德腸）以及炸物點心出餐。</li>
+      <li><b>🍟 炸區：</b>負責油炸鍋（供應組堡區所需的雞排/魚排/培根/德腸）以及炸物點心出餐。<b>注意：所有烤肉與炸物起鍋後只有 10 秒保鮮期，超時就會報廢不能使用，必須重烤／重炸！</b></li>
       <li><b>📦 組餐員：</b>點擊黃色「已備妥」項目裝袋，選正確冰塊倒飲料，依票單需求放齊番茄醬/酸甜醬/紙巾/吸管/湯匙，最後按「📦 核對出餐」！</li>
     </ul>
     <button class="big-btn" id="closeHelpBtn" style="margin-top:4px">我知道了，回去上工！</button>
@@ -715,7 +715,10 @@
     else if (msg.ev === "made") gotItem(msg.data);
     else if (msg.ev === "done") applyDone(msg.data);
     else if (msg.ev === "fail") applyFail(msg.data);
-    else if (msg.ev === "rdy" && msg.data) { G.rdy[msg.data.k] = Math.max(0, (G.rdy[msg.data.k] || 0) + msg.data.v); }
+    else if (msg.ev === "rdy" && msg.data) {
+      if (msg.data.v > 0) addRdy(msg.data.k, msg.data.v);
+      else if (msg.data.v < 0) useRdy(msg.data.k, -msg.data.v);
+    }
     else if (msg.ev === "takePass" && msg.data) { G.pass = G.pass.filter(p => p.uid !== msg.data.uid); drawEx(); }
     else if (msg.ev === "returnPass" && msg.data) { G.pass.push(msg.data); drawEx(); }
   }
@@ -818,12 +821,28 @@
 
   const G = {
     on: false, t: 180, team: 0, mine: 0, done: 0, miss: 0, combo: 0, maxCombo: 0,
-    cust: [], ol: [], so: 6, fz: [], gz: [], rdy: { k: 0, f: 0, m: 0, g: 0, b: 0 },
+    cust: [], ol: [], so: 6, fz: [], gz: [], rdy: { k: 0, f: 0, m: 0, g: 0, b: 0 }, rdyT: {},
     q: [], tk: [], tkCarrier: false, tkParking: false, plate: "", sp: 1, n: 0, fin: new Set(), ex: [], pass: [],
     aiC: 0, aiM: 0, aiF: 0, aiE: 0, mgrT: 0, mgrOut: false, mgrPokes: 0, ajT: 0, ajAway: false, ajAwayLeft: 0, ajTrips: 0
   };
 
   /* Local Storage Records */
+  function addRdy(k, n = 1) {
+    if (!G.rdyT[k]) G.rdyT[k] = [];
+    for (let i = 0; i < n; i++) G.rdyT[k].push(10.0);
+    G.rdy[k] = G.rdyT[k].length;
+  }
+  function useRdy(k, n = 1) {
+    if (!G.rdyT[k]) G.rdyT[k] = [];
+    for (let i = 0; i < n; i++) G.rdyT[k].shift();
+    G.rdy[k] = G.rdyT[k].length;
+  }
+  function rdyMinStr(k) {
+    const arr = G.rdyT[k];
+    if (!arr || !arr.length) return "";
+    const m = Math.ceil(Math.min(...arr));
+    return "(" + m + "s" + (m <= 3 ? "⚠️" : "") + ")";
+  }
   const STORE_KEY = "bk_shift_records_v2";
   function loadRec() {
     try { const raw = localStorage.getItem(STORE_KEY); if (raw) return JSON.parse(raw); } catch (_) {}
@@ -1124,7 +1143,7 @@
     if (broadcast) emitEvt("go", {});
     Object.assign(G, {
       on: true, t: shiftLen, team: 0, mine: 0, done: 0, miss: 0, combo: 0, maxCombo: 0,
-      cust: [], ol: [], so: 6, fz: [], gz: [], rdy: { k: 0, f: 0, m: 0, g: 0, b: 0 },
+      cust: [], ol: [], so: 6, fz: [], gz: [], rdy: { k: 0, f: 0, m: 0, g: 0, b: 0 }, rdyT: {},
       q: [], tk: [], tkCarrier: false, tkParking: false, plate: "", sp: 0.8, n: 0, ex: [], pass: [], aiC: 0, aiM: 0, aiF: 0, aiE: 0, mgrT: 0, mgrOut: false, mgrPokes: 0, ajT: 0, ajAway: false, ajAwayLeft: 0, ajTrips: 0
     });
     G.fin = new Set();
@@ -1246,17 +1265,49 @@
     $("#aiFryTag").classList.toggle("hide", cov.f);
     $("#aiExpTag").classList.toggle("hide", cov.e);
 
-    /* Kitchen timers */
+    /* Kitchen timers & 15s freshness hold expiration */
     G.fz = G.fz.filter(f => {
       f.t -= 0.1;
       if (f.t <= 0) {
-        G.rdy[f.k] = Math.min(5, (G.rdy[f.k] || 0) + 1);
-        if ("kfbg".includes(f.k)) emitEvt("rdy", { k: f.k, v: 1 });
+        if ((G.rdy[f.k] || 0) < 5) {
+          addRdy(f.k, 1);
+          if ("kfbg".includes(f.k)) emitEvt("rdy", { k: f.k, v: 1 });
+        }
         return false;
       }
       return true;
     });
-    G.gz = G.gz.filter(f => { f.t -= 0.1; if (f.t <= 0) { G.rdy[f.k] = Math.min(6, (G.rdy[f.k] || 0) + 1); return false; } return true; });
+    G.gz = G.gz.filter(f => {
+      f.t -= 0.1;
+      if (f.t <= 0) {
+        if ((G.rdy[f.k] || 0) < 6) addRdy(f.k, 1);
+        return false;
+      }
+      return true;
+    });
+    for (const k of Object.keys(G.rdyT)) {
+      const arr = G.rdyT[k];
+      if (!arr || !arr.length) continue;
+      let expired = 0;
+      const kept = [];
+      for (let t of arr) {
+        t -= 0.1;
+        if (t <= 0) expired++;
+        else kept.push(t);
+      }
+      G.rdyT[k] = kept;
+      G.rdy[k] = kept.length;
+      if (expired > 0) {
+        const isMeat = "mwa".includes(k);
+        const isFryMeat = "kfbg".includes(k);
+        const label = ING[k] ? ING[k][1] : (BY[k] ? BY[k].n : k);
+        if ((isMeat && has("m")) || (!isMeat && has("f"))) {
+          sfx.bad();
+          toast("⏰ " + label + " 起鍋超過 10 秒不新鮮已報廢，請重" + (isMeat ? "烤" : "炸") + "！", true);
+        }
+        if (isFryMeat && has("f")) emitEvt("rdy", { k, v: -expired });
+      }
+    }
 
     /* Customer & Online Order Spawning (if player has POS, OR host runs AI POS) */
     if (has("c") || (!cov.c && host)) {
@@ -1288,7 +1339,7 @@
           acc: ch === "d" ? 28 : 38, pat: 0,
           max: ch === "d" ? 85 + L * 18 : 110 + L * 20
         });
-        G.so = rush ? (11 + Math.random() * 6) : (15 + Math.random() * 8);
+        G.so = rush ? (7 + Math.random() * 4) : (9 + Math.random() * 5);
       }
       for (const x of G.ol) {
         if (x.st === "new") {
@@ -1317,7 +1368,7 @@
         const o = genOrder();
         const maxP = 75 + o.length * 20;
         G.cust.push({ id: myName + "#" + (++G.n), e: pick(CUS), o, carrier: Math.random() < 0.35, parking: Math.random() < 0.25, st: "ord", pat: maxP, max: maxP, sent: 0 });
-        G.sp = rush ? (2.2 + Math.random() * 1.8) : (3.5 + Math.random() * 3.0);
+        G.sp = rush ? (1.0 + Math.random() * 1.0) : (1.5 + Math.random() * 1.5);
       }
     }
 
@@ -1325,7 +1376,7 @@
     if (host) {
       if (!cov.c) {
         G.aiC += 0.1;
-        if (G.aiC >= 3.0) {
+        if (G.aiC >= 1.6) {
           G.aiC = 0;
           const c = cur();
           if (c) {
@@ -1350,6 +1401,15 @@
           for (const q of G.q) {
             const todo = q.it.find(i => !i.d && BY[i.id].t === "b");
             if (todo) {
+              const needFry = [...BY[todo.id].r].filter(ch => "kfbg".includes(ch));
+              const fryReady = needFry.every(ch => (G.rdy[ch] || 0) > 0);
+              if (!fryReady && cov.f) continue;
+              needFry.forEach(ch => {
+                if ((G.rdy[ch] || 0) > 0) {
+                  useRdy(ch, 1);
+                  emitEvt("rdy", { k: ch, v: -1 });
+                }
+              });
               todo.d = true;
               const mm = { id: q.id, item: todo.id, uid: "ai_" + (++G.n) + "_" + todo.id };
               gotItem(mm); emitEvt("made", mm);
@@ -1361,11 +1421,11 @@
       }
       if (!cov.f) {
         G.aiF += 0.1;
-        if (G.aiF >= 2.8) {
+        if (G.aiF >= 1.5) {
           G.aiF = 0;
           ["k", "f", "b", "g"].forEach(fk => {
             if ((G.rdy[fk] || 0) < 2) {
-              G.rdy[fk] = (G.rdy[fk] || 0) + 1;
+              addRdy(fk, 1);
               emitEvt("rdy", { k: fk, v: 1 });
             }
           });
@@ -1563,7 +1623,7 @@
         pop("kfbg".includes(k) ? "🍳 等炸區炸好！" : "🔥 還沒烤好！", true, $("#kitch"));
         draw(); return;
       }
-      G.rdy[k]--;
+      useRdy(k, 1);
       if ("kfbg".includes(k)) emitEvt("rdy", { k, v: -1 });
     }
     G.plate = np;
@@ -1581,7 +1641,7 @@
     for (const q of G.q) {
       for (const i of q.it) {
         if (!i.d && i.id === x.id) {
-          if (fr) G.rdy[x.id]--;
+          if (fr) useRdy(x.id, 1);
           finishKitchenItem({ q, i }, $("#fryView"));
           draw(); return;
         }
@@ -1850,7 +1910,7 @@
     }
 
     if (has("m")) {
-      $("#gst").textContent = "🔥 火烤爐 " + G.gz.length + "/4｜烤好：🥩" + (G.rdy.m || 0) + " 🍖" + (G.rdy.w || 0) + " 🐂" + (G.rdy.a || 0) + "｜炸區庫存：🍗" + (G.rdy.k || 0) + " 🐟" + (G.rdy.f || 0) + " 🥓" + (G.rdy.b || 0) + " 🌭" + (G.rdy.g || 0) + (G.gz.length ? "｜烤中：" + G.gz.map(f => ING[f.k][0] + Math.ceil(f.t) + "s").join(" ") : "");
+      $("#gst").textContent = "🔥 火烤爐 " + G.gz.length + "/4｜烤好：🥩" + (G.rdy.m || 0) + rdyMinStr("m") + " 🍖" + (G.rdy.w || 0) + rdyMinStr("w") + " 🐂" + (G.rdy.a || 0) + rdyMinStr("a") + "｜炸區：🍗" + (G.rdy.k || 0) + rdyMinStr("k") + " 🐟" + (G.rdy.f || 0) + rdyMinStr("f") + " 🥓" + (G.rdy.b || 0) + rdyMinStr("b") + " 🌭" + (G.rdy.g || 0) + rdyMinStr("g") + (G.gz.length ? "｜烤中：" + G.gz.map(f => ING[f.k][0] + Math.ceil(f.t) + "s").join(" ") : "");
       ["k", "f", "m", "w", "a", "g", "b"].forEach(c => {
         const b = $("#ing").querySelector('[data-k="' + c + '"]');
         if (b) b.style.opacity = G.rdy[c] ? 1 : 0.4;
@@ -1882,13 +1942,13 @@
         const s = G.rdy[id] || 0;
         const fb = $("#frs").querySelector('[data-id="' + id + '"]');
         const sb = $("#sta").querySelector('[data-s="' + id + '"]');
-        if (fb) fb.querySelector("small").textContent = " 庫存" + s;
+        if (fb) fb.querySelector("small").textContent = " 庫存" + s + rdyMinStr(id);
         if (sb) sb.style.opacity = s ? 1 : 0.4;
       });
-      $("#fst").textContent = "🍳 油炸鍋 " + G.fz.length + "/4｜炸好：🍗" + (G.rdy.k || 0) + " 🐟" + (G.rdy.f || 0) + " 🥓" + (G.rdy.b || 0) + " 🌭" + (G.rdy.g || 0) + (G.fz.length ? "｜炸中：" + G.fz.map(f => FE(f.k) + Math.ceil(f.t) + "s").join(" ") : "");
+      $("#fst").textContent = "🍳 油炸鍋 " + G.fz.length + "/4｜炸好：🍗" + (G.rdy.k || 0) + rdyMinStr("k") + " 🐟" + (G.rdy.f || 0) + rdyMinStr("f") + " 🥓" + (G.rdy.b || 0) + rdyMinStr("b") + " 🌭" + (G.rdy.g || 0) + rdyMinStr("g") + (G.fz.length ? "｜炸中：" + G.fz.map(f => FE(f.k) + Math.ceil(f.t) + "s").join(" ") : "");
       const railF = $("#railF");
       railF.replaceChildren();
-      const fq = G.q.filter(q => q.it.some(i => !i.d && (BY[i.id].t === "s" || /[kfbg]/.test(BY[i.id].r))));
+      const fq = G.q.filter(q => q.it.some(i => BY[i.id].t === "s" || /[kfbg]/.test(BY[i.id].r)));
       if (!fq.length) railF.append(mk("div", "sub", "目前無需油炸的點心或炸肉…"));
       fq.forEach((q, idx) => {
         const d = mk("div", "tkt" + (idx === 0 ? " focus" : ""));
@@ -1899,10 +1959,10 @@
             const l = mk("div", i.d ? "dn" : "", x.e + " " + x.n);
             if (!i.d && FR.includes(x.id)) l.append(mk("small", 0, "🍳需先炸"));
             d.append(l);
-          } else if (x.t === "b" && !i.d && /[kfbg]/.test(x.r)) {
+          } else if (x.t === "b" && /[kfbg]/.test(x.r)) {
             const needF = [...x.r].filter(ch => "kfbg".includes(ch)).map(ch => ING[ch][0] + ING[ch][1]).join("、");
-            const l = mk("div", 0, "🍔 組堡需要：" + needF);
-            l.style.color = "var(--red)";
+            const l = mk("div", i.d ? "dn" : "", "🍔 組堡需要：" + needF);
+            if (!i.d) l.style.color = "var(--red)";
             d.append(l);
           }
         });
